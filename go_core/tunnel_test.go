@@ -174,6 +174,11 @@ func TestTunnelSkipsWhenNotConfigured(t *testing.T) {
 	if ok, _, _ := scanner.probeTunnel(context.Background(), "127.0.0.1", 443); ok {
 		t.Fatalf("tunnel probe must not pass without a configured worker")
 	}
+
+	zeroUUID := NewScanner(ScanConfig{RealTunnel: true, TunnelHost: "worker.example.com"})
+	if zeroUUID.isTunnelConfigured() {
+		t.Fatalf("the all-zero placeholder UUID must not count as configured")
+	}
 }
 
 func TestLimitPassingResults(t *testing.T) {

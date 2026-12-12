@@ -30,8 +30,16 @@ func (s *Scanner) isTunnelConfigured() bool {
 	if h == "" || strings.Contains(h, "your-worker") {
 		return false
 	}
-	_, err := parseUUID(s.cfg.TunnelUUID)
-	return err == nil
+	uuid, err := parseUUID(s.cfg.TunnelUUID)
+	if err != nil {
+		return false
+	}
+	for _, b := range uuid {
+		if b != 0 {
+			return true
+		}
+	}
+	return false // the all-zero placeholder UUID cannot open a tunnel
 }
 
 // probeTunnel runs one full VLESS round trip through ip:port.

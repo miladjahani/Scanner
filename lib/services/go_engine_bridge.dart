@@ -415,7 +415,10 @@ class GoEngineBridge {
   static bool _tunnelReady(ScanConfig cfg) {
     final host = cfg.vlessHost.trim();
     if (host.isEmpty || host.contains('your-worker')) return false;
-    return _uuidBytes(cfg.vlessUuid) != null;
+    final uuid = _uuidBytes(cfg.vlessUuid);
+    if (uuid == null) return false;
+    // The all-zero placeholder UUID cannot open a tunnel.
+    return uuid.any((b) => b != 0);
   }
 
   /// Runs one full VLESS-over-WebSocket round trip through [ip]:[port].
