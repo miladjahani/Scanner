@@ -110,7 +110,11 @@ jobs:
 
       - name: Read app version
         id: appver
-        run: echo "version=$(sed -n 's/^version: *//p' pubspec.yaml | cut -d+ -f1)" >> "$GITHUB_OUTPUT"
+        shell: bash
+        run: |
+          version=$(grep -m1 '^version:' pubspec.yaml | sed 's/^version: *//; s/+.*//')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "App version: $version"
 
       # A tag push publishes a release, and so does a push to main, so the
       # version in pubspec.yaml is enough to ship a new APK set.
