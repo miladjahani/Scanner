@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"net"
 	"os"
 	"os/signal"
 	"strconv"
@@ -36,6 +37,12 @@ func main() {
 	speed := flag.Bool("speed", false, "Run download speed test on top IPs")
 	topN := flag.Int("top", 15, "Number of top IPs to speed test")
 	maxLat := flag.Int("max-lat", 1200, "Max average latency in ms")
+	tunnelHost := flag.String("tunnel-host", "", "Worker host for the real VLESS tunnel test")
+	tunnelUUID := flag.String("tunnel-uuid", "", "VLESS UUID used for the real tunnel test")
+	tunnelPath := flag.String("tunnel-path", "/", "Worker WebSocket path")
+	tunnelTarget := flag.String("tunnel-target", "cp.cloudflare.com:80", "Host:port fetched through the tunnel")
+	requireTunnel := flag.Bool("require-tunnel", false, "Drop IPs whose tunnel round trip fails")
+	outLimit := flag.Int("out-limit", 0, "Keep only the best N passing IPs (0 = all)")
 	flag.Parse()
 
 	if *inFile == "" {
@@ -59,6 +66,20 @@ func main() {
 	cfg.EnableSpeedTest = *speed
 	cfg.SpeedTestTopN = *topN
 	cfg.MaxLatencyMs = *maxLat
+	cfg.RealTunnel = *tunnelHost != ""
+	cfg.TunnelHost = *tunnelHost
+	if *tunnelUUID != "" {
+		cfg.TunnelUUID = *tunnelUUID
+	}
+	cfg.TunnelPath = *tunnelPath
+	if host, portStr, err := net.SplitHostPort(*tunnelTarget); err == nil {
+		if p, err := strconv.Atoi(portStr); err == nil {
+			cfg.TunnelTargetHost = host
+			cfg.TunnelTargetPort = p
+		}
+	}
+	cfg.RequireTunnel = *requireTunnel
+	cfg.OutputLimit = *outLimit
 
 	targets := edgepulse.ParseTargetsText(string(rawBytes), *country, cfg.DefaultPorts, cfg.MaxIPsPerCIDR)
 	fmt.Fprintf(os.Stderr, "Loaded %d unique targets. Starting miliscanner Go engine...\n", len(targets))
@@ -103,7 +124,7 @@ func writeOutput(path string, results []edgepulse.ScanResult) error {
 	defer f.Close()
 
 	w := csv.NewWriter(f)
-	_ = w.Write([]string{"IP", "Port", "Country", "Provider", "Passed", "AvgMs", "JitterMs", "LossPct", "Colo", "DownloadMbps", "Score"})
+	_ = w.Write([]string{"IP", "Port", "Country", "Provider", "Passed", "AvgMs", "JitterMs", "LossPct", "Colo", "Tunnel", "TunnelMs", "DownloadMbps", "Score"})
 	for _, r := range results {
 		_ = w.Write([]string{
 			r.IP,
@@ -115,6 +136,8 @@ func writeOutput(path string, results []edgepulse.ScanResult) error {
 			strconv.FormatInt(r.JitterMs, 10),
 			fmt.Sprintf("%.1f", r.PacketLossPct),
 			r.Colo,
+			strconv.FormatBool(r.TunnelOK),
+			strconv.FormatInt(r.TunnelMs, 10),
 			fmt.Sprintf("%.2f", r.DownloadMbps),
 			fmt.Sprintf("%.1f", r.Score),
 		})

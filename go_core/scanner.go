@@ -290,6 +290,8 @@ func (s *Scanner) Run(ctx context.Context, targets []ProxyTarget, handler Result
 		return results[i].AvgLatencyMs < results[j].AvgLatencyMs
 	})
 
+	results = limitPassingResults(results, s.cfg.OutputLimit)
+
 	finalPhase := "completed"
 	if ctx.Err() != nil {
 		finalPhase = "cancelled"
@@ -387,7 +389,7 @@ func (s *Scanner) probeTarget(ctx context.Context, target ProxyTarget) ScanResul
 	}
 
 	// Step 2: Optional TLS handshake & Cloudflare cdn-cgi/trace verification
-	if s.cfg.VerifyTLS || s.cfg.VerifyTrace {
+	if s.cfg.VerifyTLS || s.cfg.VerifyTrace || (s.cfg.RealTunnel && s.isTunnelConfigured()) {
 		tlsCfg := s.buildTLSConfig()
 		dialer := &net.Dialer{Timeout: timeout}
 		t0 := time.Now()
@@ -422,6 +424,20 @@ func (s *Scanner) probeTarget(ctx context.Context, target ProxyTarget) ScanResul
 		if s.cfg.RequireCFTrace && !res.TraceOK {
 			res.FailReason = "cf_trace_failed"
 			return res
+		}
+
+		// Step 3: Real tunnel round trip (VLESS over WebSocket) on this IP
+		if s.cfg.RealTunnel && s.isTunnelConfigured() {
+			ok, ms, reason := s.probeTunnel(ctx, res.IP, res.Port)
+			res.TunnelOK = ok
+			res.TunnelMs = ms
+			if !ok {
+				res.TunnelError = reason
+				if s.cfg.RequireTunnel {
+					res.FailReason = "tunnel_failed"
+					return res
+				}
+			}
 		}
 		if len(s.cfg.AllowedColos) > 0 && res.Colo != "" {
 			matched := false
@@ -539,22 +555,47 @@ func ComputeScore(r ScanResult) float64 {
 	if !r.Passed {
 		return 0
 	}
-	// Latency component (0..50): 0ms = 50, 1000ms+ = 0
-	latScore := math.Max(0, 50.0*(1.0-float64(r.AvgLatencyMs)/1000.0))
+	// Latency component (0..45): 0ms = 45, 1000ms+ = 0
+	latScore := math.Max(0, 45.0*(1.0-float64(r.AvgLatencyMs)/1000.0))
 	// Jitter component (0..15): 0ms = 15, 300ms+ = 0
 	jitScore := math.Max(0, 15.0*(1.0-float64(r.JitterMs)/300.0))
 	// Packet loss component (0..15): 0% = 15, 50%+ = 0
 	lossScore := math.Max(0, 15.0*(1.0-r.PacketLossPct/50.0))
-	// Trace verification bonus (0..10)
+	// Trace verification bonus (0..5)
 	traceScore := 0.0
 	if r.TraceOK {
-		traceScore = 10.0
+		traceScore = 5.0
+	}
+	// Real tunnel round-trip bonus (0..10)
+	tunnelScore := 0.0
+	if r.TunnelOK {
+		tunnelScore = 10.0
 	}
 	// Download speed bonus (0..10): 50 Mbps+ = 10
 	spdScore := math.Min(10.0, (r.DownloadMbps/50.0)*10.0)
 
-	total := latScore + jitScore + lossScore + traceScore + spdScore
+	total := latScore + jitScore + lossScore + traceScore + tunnelScore + spdScore
 	return math.Round(total*10) / 10
+}
+
+// limitPassingResults keeps only the best `limit` passing results and drops the
+// rest, so the caller gets exactly the number of IPs it asked for.
+func limitPassingResults(results []ScanResult, limit int) []ScanResult {
+	if limit <= 0 {
+		return results
+	}
+	keptPassing := 0
+	out := make([]ScanResult, 0, limit)
+	for _, r := range results {
+		if r.Passed {
+			if keptPassing >= limit {
+				continue
+			}
+			keptPassing++
+		}
+		out = append(out, r)
+	}
+	return out
 }
 
 func tlsVersionName(v uint16) string {

@@ -55,10 +55,14 @@ class ExportService {
   }
 
   static List<ScanResult> _select(List<ScanResult> results, ExportOptions options) {
-    return results
+    final passing = results
         .where((r) => r.passed)
         .where((r) => !options.onlyIpv6 || r.isIpv6)
         .toList();
+    if (options.limit > 0 && passing.length > options.limit) {
+      return passing.take(options.limit).toList();
+    }
+    return passing;
   }
 
   static String _formatList(List<ScanResult> passing, ExportOptions options) {
@@ -106,6 +110,7 @@ class ExportService {
       options.separator == ExportSeparator.comma ? 'comma' : 'lines',
       options.includePort ? 'port' : 'noport',
       if (options.includeCountryTag) 'tags',
+      if (options.limit > 0) 'top${options.limit}',
     ].join('_');
     return 'miliscanner_${tag}_$ts.${extensionFor(format)}';
   }

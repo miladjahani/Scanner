@@ -184,11 +184,15 @@ class ResultsScreen extends StatelessWidget {
                               const SizedBox(width: 4),
                               _badge(r.colo, const Color(0xFF4ED8FF)),
                             ],
+                            if (r.tunnelOk) ...[
+                              const SizedBox(width: 4),
+                              _badge('TUNNEL', _kNeon),
+                            ],
                           ],
                         ),
                         subtitle: Text(
                           r.passed
-                              ? '${r.provider} • Jitter ${r.jitterMs}ms • Loss ${r.packetLossPct}%${r.downloadMbps > 0 ? " • ${r.downloadMbps} Mbps" : ""}'
+                              ? '${r.provider} • Jitter ${r.jitterMs}ms • Loss ${r.packetLossPct}%${r.tunnelOk ? " • Tunnel ${r.tunnelMs}ms" : ""}${r.downloadMbps > 0 ? " • ${r.downloadMbps} Mbps" : ""}'
                               : '${r.provider} • ${r.failReason}',
                           style: TextStyle(
                             fontSize: 11,
@@ -276,6 +280,11 @@ class ResultsScreen extends StatelessWidget {
                 '${r.tlsHandshakeMs} ms • ${r.tlsVersion} (${r.negotiatedAlpn})'),
             _kv('CF Trace',
                 r.traceOk ? 'OK • ${r.colo} • ${r.traceLoc}' : 'N/A'),
+            _kv(
+                'Real tunnel',
+                r.tunnelOk
+                    ? 'OK • ${r.tunnelMs} ms'
+                    : (r.tunnelError.isEmpty ? 'off' : 'FAIL • ${r.tunnelError}')),
             _kv('Download', r.downloadMbps > 0 ? '${r.downloadMbps} Mbps' : 'n/a'),
             _kv('Score', '${r.score} / 100'),
             const SizedBox(height: 14),
@@ -361,6 +370,14 @@ class _ExportSheetState extends State<ExportSheet> {
   ExportFormat _format = ExportFormat.list;
   ExportOptions _options = const ExportOptions();
 
+  static const _counts = <int>[10, 20, 30, 50, 100, 0];
+
+  @override
+  void initState() {
+    super.initState();
+    _options = ExportOptions(limit: widget.controller.config.outputLimit);
+  }
+
   String get _content => ExportService.formatResults(
         widget.results,
         _format,
@@ -389,6 +406,29 @@ class _ExportSheetState extends State<ExportSheet> {
               Text(
                 isFa ? 'خروجی آی‌پی‌های سالم' : 'Export passing IPs',
                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                isFa
+                    ? 'تعداد آی‌پی خروجی'
+                    : 'Number of output IPs',
+                style: const TextStyle(fontSize: 12, color: Colors.white60),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: _counts.map((n) {
+                  return ChoiceChip(
+                    label: Text(n == 0
+                        ? (isFa ? 'همه' : 'All')
+                        : '$n'),
+                    selected: _options.limit == n,
+                    onSelected: (_) => setState(
+                      () => _options = _options.copyWith(limit: n),
+                    ),
+                  );
+                }).toList(),
               ),
               const SizedBox(height: 12),
               Wrap(
@@ -434,6 +474,16 @@ class _ExportSheetState extends State<ExportSheet> {
                   ),
                 ),
               ],
+              if (_options.limit > 0)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Text(
+                    isFa
+                        ? 'حداکثر ${_options.limit} آی‌پی برتر نوشته می‌شود.'
+                        : 'Writes the best ${_options.limit} IPs only.',
+                    style: const TextStyle(fontSize: 11, color: _kNeon),
+                  ),
+                ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 dense: true,

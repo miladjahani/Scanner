@@ -38,6 +38,19 @@ type ScanConfig struct {
 	TraceHost   string `json:"trace_host"`   // Host header for trace (e.g. cloudflare.com)
 	TracePath   string `json:"trace_path"`   // Path for trace (default /cdn-cgi/trace)
 
+	// Real tunnel verification (VLESS over WebSocket through the candidate IP)
+	RealTunnel       bool   `json:"real_tunnel"`        // Prove that real tunnel traffic passes through the IP
+	TunnelHost       string `json:"tunnel_host"`        // Worker host / SNI, e.g. my-worker.workers.dev
+	TunnelUUID       string `json:"tunnel_uuid"`        // VLESS user UUID of the worker
+	TunnelPath       string `json:"tunnel_path"`        // Worker WebSocket path
+	TunnelTargetHost string `json:"tunnel_target_host"` // Host fetched through the tunnel
+	TunnelTargetPort int    `json:"tunnel_target_port"` // Port fetched through the tunnel
+	TunnelTimeoutMs  int    `json:"tunnel_timeout_ms"`  // Full round-trip timeout in ms
+	RequireTunnel    bool   `json:"require_tunnel"`     // Drop IPs whose tunnel round trip fails
+
+	// Output
+	OutputLimit int `json:"output_limit"` // Keep only the best N passing results (0 = all)
+
 	// Speed Test
 	EnableSpeedTest   bool   `json:"enable_speed_test"`    // Run HTTP download speed test on passing IPs
 	SpeedTestBytes    int    `json:"speed_test_bytes"`     // Payload size in bytes (e.g. 524288 = 512KB)
@@ -72,6 +85,15 @@ func DefaultScanConfig() ScanConfig {
 		VerifyTrace:       true,
 		TraceHost:         "speed.cloudflare.com",
 		TracePath:         "/cdn-cgi/trace",
+		RealTunnel:        true,
+		TunnelHost:        "",
+		TunnelUUID:        "00000000-0000-0000-0000-000000000000",
+		TunnelPath:        "/",
+		TunnelTargetHost:  "cp.cloudflare.com",
+		TunnelTargetPort:  80,
+		TunnelTimeoutMs:   6000,
+		RequireTunnel:     false,
+		OutputLimit:       0,
 		EnableSpeedTest:   false,
 		SpeedTestBytes:    524288,
 		SpeedTestHost:     "speed.cloudflare.com",
@@ -107,6 +129,9 @@ type ScanResult struct {
 	Colo           string  `json:"colo,omitempty"`
 	TraceLoc       string  `json:"trace_loc,omitempty"`
 	TraceIP        string  `json:"trace_ip,omitempty"`
+	TunnelOK       bool    `json:"tunnel_ok"`
+	TunnelMs       int64   `json:"tunnel_ms"`
+	TunnelError    string  `json:"tunnel_error,omitempty"`
 	DownloadMbps   float64 `json:"download_mbps"`
 	Score          float64 `json:"score"`
 	TimestampUnix  int64   `json:"timestamp_unix"`

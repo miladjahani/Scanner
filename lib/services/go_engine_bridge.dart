@@ -330,6 +330,35 @@ class GoEngineBridge {
       }
     }
 
+    var tunnelOk = false;
+    var tunnelMs = 0;
+    var tunnelError = '';
+    if (cfg.realTunnel && _tunnelReady(cfg)) {
+      final tunnel = await _probeTunnel(t.ip, t.port, cfg);
+      tunnelOk = tunnel.ok;
+      tunnelMs = tunnel.ms;
+      tunnelError = tunnel.error;
+      if (!tunnelOk && cfg.requireTunnel) {
+        return ScanResult(
+          ip: t.ip,
+          port: t.port,
+          country: t.country,
+          provider: t.provider,
+          passed: false,
+          failReason: 'tunnel_failed',
+          minLatencyMs: minL,
+          avgLatencyMs: avgL,
+          maxLatencyMs: maxL,
+          jitterMs: jitter,
+          packetLossPct: double.parse(loss.toStringAsFixed(1)),
+          tunnelOk: tunnelOk,
+          tunnelMs: tunnelMs,
+          tunnelError: tunnelError,
+          timestampUnix: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+        );
+      }
+    }
+
     if (cfg.requireCfTrace && !traceOk) {
       return ScanResult(
         ip: t.ip,
@@ -348,11 +377,14 @@ class GoEngineBridge {
       );
     }
 
-    final latScore = max(0.0, 50.0 * (1.0 - avgL / 1000.0));
+    final latScore = max(0.0, 45.0 * (1.0 - avgL / 1000.0));
     final jitScore = max(0.0, 15.0 * (1.0 - jitter / 300.0));
     final lossScore = max(0.0, 15.0 * (1.0 - loss / 50.0));
-    final traceScore = traceOk ? 10.0 : 0.0;
-    final score = double.parse((latScore + jitScore + lossScore + traceScore).toStringAsFixed(1));
+    final traceScore = traceOk ? 5.0 : 0.0;
+    final tunnelScore = tunnelOk ? 10.0 : 0.0;
+    final score = double.parse(
+        (latScore + jitScore + lossScore + traceScore + tunnelScore)
+            .toStringAsFixed(1));
 
     return ScanResult(
       ip: t.ip,
@@ -371,9 +403,118 @@ class GoEngineBridge {
       colo: colo,
       traceLoc: traceLoc,
       traceIp: traceIp,
+      tunnelOk: tunnelOk,
+      tunnelMs: tunnelMs,
+      tunnelError: tunnelError,
       score: score,
       timestampUnix: DateTime.now().millisecondsSinceEpoch ~/ 1000,
     );
+  }
+
+  /// True when the user gave a worker host and UUID that can carry a tunnel.
+  static bool _tunnelReady(ScanConfig cfg) {
+    final host = cfg.vlessHost.trim();
+    if (host.isEmpty || host.contains('your-worker')) return false;
+    return _uuidBytes(cfg.vlessUuid) != null;
+  }
+
+  /// Runs one full VLESS-over-WebSocket round trip through [ip]:[port].
+  /// A TCP connect and a CDN trace do not prove that tunnel traffic passes;
+  /// this does, because the HTTP answer must come back through the tunnel.
+  static Future<_TunnelOutcome> _probeTunnel(
+    String ip,
+    int port,
+    ScanConfig cfg,
+  ) async {
+    final host = cfg.vlessHost.trim();
+    final uuid = _uuidBytes(cfg.vlessUuid);
+    if (uuid == null) {
+      return const _TunnelOutcome(false, 0, 'bad_uuid');
+    }
+    final timeout = Duration(milliseconds: cfg.tunnelTimeoutMs.clamp(1000, 30000));
+    final sw = Stopwatch()..start();
+    final done = Completer<_TunnelOutcome>();
+    final buffer = <int>[];
+    var handshakeDone = false;
+    Socket? raw;
+    SecureSocket? secure;
+    StreamSubscription? sub;
+
+    void finish(bool ok, String error) {
+      if (!done.isCompleted) {
+        done.complete(_TunnelOutcome(ok, sw.elapsedMilliseconds, error));
+      }
+    }
+
+    try {
+      raw = await Socket.connect(ip, port, timeout: timeout);
+      secure = await SecureSocket.secure(
+        raw,
+        host: host,
+        onBadCertificate: (_) => true,
+      ).timeout(timeout);
+
+      final path = _tunnelPath(cfg.vlessPath);
+      final key = base64.encode(
+        List<int>.generate(16, (_) => Random.secure().nextInt(256)),
+      );
+      secure.write(
+        'GET $path HTTP/1.1\r\n'
+        'Host: $host\r\n'
+        'Upgrade: websocket\r\n'
+        'Connection: Upgrade\r\n'
+        'Sec-WebSocket-Key: $key\r\n'
+        'Sec-WebSocket-Version: 13\r\n'
+        'User-Agent: miliscanner/1.2\r\n\r\n',
+      );
+      await secure.flush();
+
+      final request = _buildVlessRequest(
+        uuid,
+        cfg.tunnelTargetHost.trim().isEmpty
+            ? 'cp.cloudflare.com'
+            : cfg.tunnelTargetHost.trim(),
+        cfg.tunnelTargetPort > 0 ? cfg.tunnelTargetPort : 80,
+      );
+
+      sub = secure.listen(
+        (chunk) {
+          buffer.addAll(chunk);
+          if (!handshakeDone) {
+            final end = _headerEnd(buffer);
+            if (end < 0) return;
+            final head =
+                String.fromCharCodes(buffer.sublist(0, end)).toLowerCase();
+            if (!head.startsWith('http/1.1 101')) {
+              finish(false, 'ws_handshake_failed');
+              return;
+            }
+            handshakeDone = true;
+            buffer.removeRange(0, end + 4);
+            secure!.add(_wsFrame(request));
+            unawaited(secure.flush());
+            return;
+          }
+          final text = _wsDecodedText(buffer);
+          if (text != null && text.contains('HTTP/1.')) {
+            finish(true, '');
+          }
+        },
+        onError: (Object _) => finish(false, 'tunnel_read_failed'),
+        onDone: () => finish(false, 'tunnel_read_failed'),
+      );
+
+      return await done.future.timeout(
+        timeout,
+        onTimeout: () => const _TunnelOutcome(false, 0, 'tunnel_timeout'),
+      );
+    } catch (_) {
+      return _TunnelOutcome(false, sw.elapsedMilliseconds, 'tunnel_failed');
+    } finally {
+      await sub?.cancel();
+      secure?.destroy();
+      raw?.destroy();
+    }
   }
 
   /// Pure Dart flexible parser for custom IP:Port, CSV, and CIDR input.
@@ -520,4 +661,141 @@ class GoEngineBridge {
   void dispose() {
     _nativeSub?.cancel();
   }
+}
+
+class _TunnelOutcome {
+  final bool ok;
+  final int ms;
+  final String error;
+
+  const _TunnelOutcome(this.ok, this.ms, this.error);
+}
+
+/// Decodes a canonical UUID into 16 bytes, or null when the text is invalid.
+List<int>? _uuidBytes(String uuid) {
+  final clean = uuid.replaceAll('-', '').trim();
+  if (clean.length != 32) return null;
+  final bytes = <int>[];
+  for (var i = 0; i < 32; i += 2) {
+    final v = int.tryParse(clean.substring(i, i + 2), radix: 16);
+    if (v == null) return null;
+    bytes.add(v);
+  }
+  return bytes;
+}
+
+/// Cleans the WebSocket path and drops Xray early-data query parameters.
+String _tunnelPath(String path) {
+  var p = path.trim();
+  final q = p.indexOf('?');
+  if (q >= 0) p = p.substring(0, q);
+  if (p.isEmpty) return '/';
+  if (!p.startsWith('/')) p = '/$p';
+  return p;
+}
+
+/// Builds a VLESS TCP request that makes the proxy fetch [host] over HTTP.
+List<int> _buildVlessRequest(List<int> uuid, String host, int port) {
+  final out = <int>[0x00, ...uuid, 0x00, 0x01];
+  out.add((port >> 8) & 0xFF);
+  out.add(port & 0xFF);
+
+  final bare = host.replaceAll('[', '').replaceAll(']', '');
+  final parsed = InternetAddress.tryParse(bare);
+  if (parsed != null && parsed.type == InternetAddressType.IPv4) {
+    out.add(0x01);
+    out.addAll(parsed.rawAddress);
+  } else if (parsed != null) {
+    out.add(0x03);
+    out.addAll(parsed.rawAddress);
+  } else {
+    final bytes = utf8.encode(bare.length > 255 ? bare.substring(0, 255) : bare);
+    out.add(0x02);
+    out.add(bytes.length);
+    out.addAll(bytes);
+  }
+
+  final path = bare.contains('cloudflare.com') || bare.contains('gstatic.com')
+      ? '/generate_204'
+      : '/';
+  out.addAll(utf8.encode(
+    'GET $path HTTP/1.1\r\nHost: $bare\r\n'
+    'User-Agent: miliscanner/1.2\r\nConnection: close\r\n\r\n',
+  ));
+  return out;
+}
+
+/// Wraps a payload in one masked client WebSocket binary frame.
+List<int> _wsFrame(List<int> payload) {
+  final frame = <int>[0x82];
+  final n = payload.length;
+  if (n < 126) {
+    frame.add(0x80 | n);
+  } else if (n <= 65535) {
+    frame.add(0x80 | 126);
+    frame.add((n >> 8) & 0xFF);
+    frame.add(n & 0xFF);
+  } else {
+    frame.add(0x80 | 127);
+    for (var shift = 56; shift >= 0; shift -= 8) {
+      frame.add((n >> shift) & 0xFF);
+    }
+  }
+  final mask = List<int>.generate(4, (_) => Random.secure().nextInt(256));
+  frame.addAll(mask);
+  for (var i = 0; i < n; i++) {
+    frame.add(payload[i] ^ mask[i % 4]);
+  }
+  return frame;
+}
+
+/// Index of the blank line that ends the HTTP upgrade answer, or -1.
+int _headerEnd(List<int> data) {
+  for (var i = 0; i + 3 < data.length; i++) {
+    if (data[i] == 13 &&
+        data[i + 1] == 10 &&
+        data[i + 2] == 13 &&
+        data[i + 3] == 10) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/// Concatenates server frame payloads and strips the VLESS reply preamble.
+String? _wsDecodedText(List<int> data) {
+  final payload = <int>[];
+  var i = 0;
+  while (i + 2 <= data.length) {
+    final opcode = data[i] & 0x0f;
+    var len = data[i + 1] & 0x7f;
+    var p = i + 2;
+    if ((data[i + 1] & 0x80) != 0) {
+      if (p + 4 > data.length) break;
+      p += 4;
+    }
+    if (len == 126) {
+      if (p + 2 > data.length) break;
+      len = (data[p] << 8) | data[p + 1];
+      p += 2;
+    } else if (len == 127) {
+      if (p + 8 > data.length) break;
+      var big = 0;
+      for (var k = 0; k < 8; k++) {
+        big = (big << 8) | data[p + k];
+      }
+      len = big;
+      p += 8;
+    }
+    if (p + len > data.length) break;
+    if (opcode == 1 || opcode == 2) {
+      payload.addAll(data.sublist(p, p + len));
+    }
+    if (opcode == 8) break;
+    i = p + len;
+  }
+  if (payload.length < 3) return null;
+  final skip = 2 + payload[1];
+  if (payload.length <= skip) return null;
+  return utf8.decode(payload.sublist(skip), allowMalformed: true);
 }

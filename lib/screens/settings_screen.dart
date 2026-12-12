@@ -19,6 +19,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late TextEditingController _vlessUuidCtrl;
   late TextEditingController _vlessHostCtrl;
   late TextEditingController _vlessPathCtrl;
+  late TextEditingController _tunnelTargetCtrl;
 
   @override
   void initState() {
@@ -35,6 +36,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _vlessUuidCtrl = TextEditingController(text: cfg.vlessUuid);
     _vlessHostCtrl = TextEditingController(text: cfg.vlessHost);
     _vlessPathCtrl = TextEditingController(text: cfg.vlessPath);
+    _tunnelTargetCtrl = TextEditingController(
+      text: '${cfg.tunnelTargetHost}:${cfg.tunnelTargetPort}',
+    );
   }
 
   @override
@@ -46,6 +50,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _vlessUuidCtrl.dispose();
     _vlessHostCtrl.dispose();
     _vlessPathCtrl.dispose();
+    _tunnelTargetCtrl.dispose();
     super.dispose();
   }
 
@@ -329,15 +334,73 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ),
         const SizedBox(height: 12),
-        _sectionHeader(isFa ? '۵. قالب خروجی VLESS' : '5. VLESS Export Template'),
+        _sectionHeader(
+          isFa
+              ? '۵. تونل واقعی VLESS و تعداد خروجی'
+              : '5. Real VLESS Tunnel & Output Count',
+        ),
         Card(
           child: Padding(
             padding: const EdgeInsets.all(14),
             child: Column(
               children: [
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    isFa
+                        ? 'اسکن با تونل واقعی (VLESS + WebSocket)'
+                        : 'Scan through a real tunnel (VLESS + WebSocket)',
+                  ),
+                  subtitle: Text(
+                    isFa
+                        ? 'هر IP فقط وقتی سالم می‌شود که ترافیک تونل کامل از آن رد شود و پاسخ HTTP برگردد.'
+                        : 'An IP passes only when a full tunnel round trip returns real HTTP data.',
+                    style: const TextStyle(fontSize: 11),
+                  ),
+                  value: cfg.realTunnel,
+                  onChanged: (v) => c.updateConfig(cfg.copyWith(realTunnel: v)),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    isFa
+                        ? 'حذف IPهایی که تونل روی آن‌ها کار نمی‌کند'
+                        : 'Drop IPs whose tunnel fails',
+                  ),
+                  value: cfg.requireTunnel,
+                  onChanged: (v) => c.updateConfig(cfg.copyWith(requireTunnel: v)),
+                ),
+                TextField(
+                  controller: _tunnelTargetCtrl,
+                  decoration: InputDecoration(
+                    labelText: isFa
+                        ? 'مقصد تست تونل (میزبان:پورت)'
+                        : 'Tunnel target (host:port)',
+                    hintText: 'cp.cloudflare.com:80',
+                    isDense: true,
+                  ),
+                  onChanged: (v) {
+                    final idx = v.lastIndexOf(':');
+                    if (idx <= 0) return;
+                    final host = v.substring(0, idx).trim();
+                    final port = int.tryParse(v.substring(idx + 1).trim());
+                    if (host.isEmpty || port == null) return;
+                    c.updateConfig(cfg.copyWith(
+                      tunnelTargetHost: host,
+                      tunnelTargetPort: port,
+                    ));
+                  },
+                ),
+                const SizedBox(height: 10),
                 TextField(
                   controller: _vlessUuidCtrl,
-                  decoration: const InputDecoration(labelText: 'VLESS UUID', isDense: true),
+                  decoration: InputDecoration(
+                    labelText: 'VLESS UUID',
+                    helperText: isFa
+                        ? 'همین UUID برای تست تونل و خروجی VLESS استفاده می‌شود'
+                        : 'Used for the tunnel test and the VLESS export',
+                    isDense: true,
+                  ),
                   onChanged: (v) => c.updateConfig(cfg.copyWith(vlessUuid: v.trim())),
                 ),
                 const SizedBox(height: 10),
@@ -389,8 +452,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       const SizedBox(height: 2),
                       Text(
                         isFa
-                            ? 'نسخه ۱.۰.۱ • کانال پشتیبانی: @miliconfig'
-                            : 'v1.0.1 • support channel: @miliconfig',
+                            ? 'نسخه ۱.۲.۰ • کانال پشتیبانی: @miliconfig'
+                            : 'v1.2.0 • support channel: @miliconfig',
                         style: const TextStyle(fontSize: 11, color: Colors.white60),
                       ),
                     ],
@@ -413,6 +476,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               _vlessUuidCtrl.text = c.config.vlessUuid;
               _vlessHostCtrl.text = c.config.vlessHost;
               _vlessPathCtrl.text = c.config.vlessPath;
+              _tunnelTargetCtrl.text =
+                  '${c.config.tunnelTargetHost}:${c.config.tunnelTargetPort}';
             });
           },
           icon: const Icon(Icons.restore_rounded),

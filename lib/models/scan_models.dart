@@ -64,6 +64,13 @@ class ScanConfig {
   final String traceHost;
   final String tracePath;
 
+  final bool realTunnel;
+  final String tunnelTargetHost;
+  final int tunnelTargetPort;
+  final int tunnelTimeoutMs;
+  final bool requireTunnel;
+  final int outputLimit;
+
   final bool enableSpeedTest;
   final int speedTestBytes;
   final String speedTestHost;
@@ -99,6 +106,12 @@ class ScanConfig {
     this.verifyTrace = true,
     this.traceHost = 'speed.cloudflare.com',
     this.tracePath = '/cdn-cgi/trace',
+    this.realTunnel = true,
+    this.tunnelTargetHost = 'cp.cloudflare.com',
+    this.tunnelTargetPort = 80,
+    this.tunnelTimeoutMs = 6000,
+    this.requireTunnel = false,
+    this.outputLimit = 0,
     this.enableSpeedTest = false,
     this.speedTestBytes = 524288,
     this.speedTestHost = 'speed.cloudflare.com',
@@ -133,6 +146,12 @@ class ScanConfig {
     bool? verifyTrace,
     String? traceHost,
     String? tracePath,
+    bool? realTunnel,
+    String? tunnelTargetHost,
+    int? tunnelTargetPort,
+    int? tunnelTimeoutMs,
+    bool? requireTunnel,
+    int? outputLimit,
     bool? enableSpeedTest,
     int? speedTestBytes,
     String? speedTestHost,
@@ -166,6 +185,12 @@ class ScanConfig {
       verifyTrace: verifyTrace ?? this.verifyTrace,
       traceHost: traceHost ?? this.traceHost,
       tracePath: tracePath ?? this.tracePath,
+      realTunnel: realTunnel ?? this.realTunnel,
+      tunnelTargetHost: tunnelTargetHost ?? this.tunnelTargetHost,
+      tunnelTargetPort: tunnelTargetPort ?? this.tunnelTargetPort,
+      tunnelTimeoutMs: tunnelTimeoutMs ?? this.tunnelTimeoutMs,
+      requireTunnel: requireTunnel ?? this.requireTunnel,
+      outputLimit: outputLimit ?? this.outputLimit,
       enableSpeedTest: enableSpeedTest ?? this.enableSpeedTest,
       speedTestBytes: speedTestBytes ?? this.speedTestBytes,
       speedTestHost: speedTestHost ?? this.speedTestHost,
@@ -201,6 +226,15 @@ class ScanConfig {
         'verify_trace': verifyTrace,
         'trace_host': traceHost,
         'trace_path': tracePath,
+        'real_tunnel': realTunnel,
+        'tunnel_host': vlessHost,
+        'tunnel_uuid': vlessUuid,
+        'tunnel_path': vlessPath,
+        'tunnel_target_host': tunnelTargetHost,
+        'tunnel_target_port': tunnelTargetPort,
+        'tunnel_timeout_ms': tunnelTimeoutMs,
+        'require_tunnel': requireTunnel,
+        'output_limit': outputLimit,
         'enable_speed_test': enableSpeedTest,
         'speed_test_bytes': speedTestBytes,
         'speed_test_host': speedTestHost,
@@ -243,6 +277,13 @@ class ScanConfig {
         verifyTrace: j['verify_trace'] as bool? ?? true,
         traceHost: (j['trace_host'] ?? 'speed.cloudflare.com').toString(),
         tracePath: (j['trace_path'] ?? '/cdn-cgi/trace').toString(),
+        realTunnel: j['real_tunnel'] as bool? ?? true,
+        tunnelTargetHost:
+            (j['tunnel_target_host'] ?? 'cp.cloudflare.com').toString(),
+        tunnelTargetPort: (j['tunnel_target_port'] as num?)?.toInt() ?? 80,
+        tunnelTimeoutMs: (j['tunnel_timeout_ms'] as num?)?.toInt() ?? 6000,
+        requireTunnel: j['require_tunnel'] as bool? ?? false,
+        outputLimit: (j['output_limit'] as num?)?.toInt() ?? 0,
         enableSpeedTest: j['enable_speed_test'] as bool? ?? false,
         speedTestBytes: (j['speed_test_bytes'] as num?)?.toInt() ?? 524288,
         speedTestHost:
@@ -289,6 +330,9 @@ class ScanResult {
   final String colo;
   final String traceLoc;
   final String traceIp;
+  final bool tunnelOk;
+  final int tunnelMs;
+  final String tunnelError;
   final double downloadMbps;
   final double score;
   final int timestampUnix;
@@ -312,6 +356,9 @@ class ScanResult {
     this.colo = '',
     this.traceLoc = '',
     this.traceIp = '',
+    this.tunnelOk = false,
+    this.tunnelMs = 0,
+    this.tunnelError = '',
     this.downloadMbps = 0,
     this.score = 0,
     this.timestampUnix = 0,
@@ -340,6 +387,9 @@ class ScanResult {
         'colo': colo,
         'trace_loc': traceLoc,
         'trace_ip': traceIp,
+        'tunnel_ok': tunnelOk,
+        'tunnel_ms': tunnelMs,
+        'tunnel_error': tunnelError,
         'download_mbps': downloadMbps,
         'score': score,
         'timestamp_unix': timestampUnix,
@@ -364,6 +414,9 @@ class ScanResult {
         colo: (j['colo'] ?? '').toString(),
         traceLoc: (j['trace_loc'] ?? '').toString(),
         traceIp: (j['trace_ip'] ?? '').toString(),
+        tunnelOk: j['tunnel_ok'] as bool? ?? false,
+        tunnelMs: (j['tunnel_ms'] as num?)?.toInt() ?? 0,
+        tunnelError: (j['tunnel_error'] ?? '').toString(),
         downloadMbps: (j['download_mbps'] as num?)?.toDouble() ?? 0.0,
         score: (j['score'] as num?)?.toDouble() ?? 0.0,
         timestampUnix: (j['timestamp_unix'] as num?)?.toInt() ?? 0,
@@ -490,11 +543,15 @@ class ExportOptions {
   final bool includeCountryTag;
   final bool onlyIpv6;
 
+  /// How many IPs the export writes. 0 means every passing result.
+  final int limit;
+
   const ExportOptions({
     this.separator = ExportSeparator.newLine,
     this.includePort = true,
     this.includeCountryTag = false,
     this.onlyIpv6 = false,
+    this.limit = 0,
   });
 
   ExportOptions copyWith({
@@ -502,11 +559,13 @@ class ExportOptions {
     bool? includePort,
     bool? includeCountryTag,
     bool? onlyIpv6,
+    int? limit,
   }) =>
       ExportOptions(
         separator: separator ?? this.separator,
         includePort: includePort ?? this.includePort,
         includeCountryTag: includeCountryTag ?? this.includeCountryTag,
         onlyIpv6: onlyIpv6 ?? this.onlyIpv6,
+        limit: limit ?? this.limit,
       );
 }
