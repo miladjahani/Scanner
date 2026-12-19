@@ -125,7 +125,13 @@ jobs:
           tag_name: v${{ steps.appver.outputs.version }}
           name: miliscanner v${{ steps.appver.outputs.version }}
           body: |
-            Real VLESS tunnel scan, output-count selection, and the fixes in this build.
+            ## 🚀 miliscanner Pro v${{ steps.appver.outputs.version }}
+
+            ### ✨ Highlights
+            - **Flagship Animated AMOLED UI:** Spring-press Bento cards, animated radar orb, 60-tick radial progress gauge, live latency spline chart, S/A/B/C/F quality grades, and crisp zero-emoji vector country flags.
+            - **Real Manual Clean IP & CIDR Scanner:** Dedicated tab for live TCP + TLS + Cloudflare `/cdn-cgi/trace` (Colo verification) + optional download speed probing on custom IPs, IP:port lists, and CIDR blocks (with official Cloudflare CIDR presets).
+            - **In-App Update System:** Automatic GitHub Releases version check on startup, changelog bottom sheet, and direct ABI-aware APK download.
+            - **Specialized ProxyIP & Clean IP Sources Hub:** 7 curated upstream feeds (Nautica, BPB, Cloudflare Official IPv4/IPv6, IRCF, Vfarid, CFScanner) with per-source toggle and one-tap sync.
           files: build/app/outputs/flutter-apk/*.apk
           fail_on_unmatched_files: true
           make_latest: true

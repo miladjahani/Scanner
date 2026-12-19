@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../services/app_updater_service.dart';
 import '../state/scanner_controller.dart';
+import '../widgets/flagship_widgets.dart';
 import '../widgets/mili_logo.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -61,6 +63,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  Future<void> _openGitHubRepo() async {
+    await launchUrl(
+      Uri.parse('https://github.com/miladjahani/Scanner'),
+      mode: LaunchMode.externalApplication,
+    );
+  }
+
+  Future<void> _handleUpdateCheck() async {
+    final c = widget.controller;
+    final isFa = c.isFa;
+    final info = await c.checkForUpdates(silent: false);
+    if (!mounted) return;
+    if (info == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isFa
+                ? 'خطا در بررسی آپدیت: ${c.updateError ?? "اتصال برقرار نشد"}'
+                : 'Update check failed: ${c.updateError ?? "network error"}',
+          ),
+        ),
+      );
+      return;
+    }
+    await AppUpdaterService.showUpdateSheet(context, info, isFa);
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
@@ -70,6 +99,91 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        // In-App Update Card at top
+        SpringBentoCard(
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF0E271C), Color(0xFF0C1217)],
+          ),
+          borderColor: FlagshipColors.neon.withValues(alpha: 0.30),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const MiliLogo(size: 46),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'miliscanner Pro',
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          isFa
+                              ? 'نسخه نصب‌شده: v${AppUpdaterService.currentAppVersion}'
+                              : 'Installed version: v${AppUpdaterService.currentAppVersion}',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            color: FlagshipColors.neon,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    flex: 2,
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: FlagshipColors.neon,
+                        foregroundColor: Colors.black,
+                      ),
+                      onPressed: c.isCheckingUpdate ? null : _handleUpdateCheck,
+                      icon: c.isCheckingUpdate
+                          ? const SizedBox(
+                              width: 15,
+                              height: 15,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.black,
+                              ),
+                            )
+                          : const Icon(Icons.system_update_rounded, size: 18),
+                      label: Text(
+                        c.hasAvailableUpdate
+                            ? (isFa
+                                ? 'نصب v${c.updateInfo!.latestVersion}'
+                                : 'Update to v${c.updateInfo!.latestVersion}')
+                            : (isFa ? 'بررسی آپدیت درون‌برنامه‌ای' : 'Check for Updates'),
+                        style: const TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _openGitHubRepo,
+                      icon: const Icon(Icons.code_rounded, size: 16),
+                      label: const Text('GitHub'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+
         _sectionHeader(isFa ? '۱. موتور اسکن و همزمانی' : '1. Engine & Concurrency'),
         Card(
           child: Padding(
@@ -159,21 +273,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   value: cfg.insecureSkipCert,
                   onChanged: (v) => c.updateConfig(cfg.copyWith(insecureSkipCert: v)),
                 ),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.lan_rounded, color: Color(0xFFB388FF)),
-                  title: Text(isFa ? 'پشتیبانی خودکار IPv4 و IPv6' : 'Automatic IPv4 & IPv6 support'),
-                  subtitle: Text(
-                    isFa
-                        ? 'آدرس‌های IPv6 و رنج‌های CIDR نسخه ۶ به‌صورت خودکار شناسایی و اسکن می‌شوند.'
-                        : 'IPv6 literals and /48-style IPv6 CIDR blocks are detected and scanned automatically.',
-                    style: const TextStyle(fontSize: 11),
-                  ),
-                ),
                 const SizedBox(height: 8),
                 TextField(
                   controller: _sniCtrl,
-                  decoration: InputDecoration(
+                  decoration: const InputDecoration(
                     labelText: 'TLS SNI',
                     isDense: true,
                   ),
@@ -182,7 +285,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 const SizedBox(height: 10),
                 TextField(
                   controller: _traceHostCtrl,
-                  decoration: InputDecoration(
+                  decoration: const InputDecoration(
                     labelText: 'Trace Host Header',
                     isDense: true,
                   ),
@@ -423,7 +526,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _sectionHeader(isFa ? '۶. پشتیبانی' : '6. Support'),
         Card(
           child: ListTile(
-            leading: const Icon(Icons.telegram_rounded, color: Color(0xFF29B6F6)),
+            leading: const Icon(Icons.telegram_rounded, color: FlagshipColors.cyan),
             title: const Text('@miliconfig'),
             subtitle: Text(
               isFa ? 'کانال پشتیبانی و اطلاع‌رسانی miliscanner' : 'miliscanner support & updates channel',
@@ -433,39 +536,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             onTap: _openSupportChannel,
           ),
         ),
-        const SizedBox(height: 12),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Row(
-              children: [
-                const MiliLogo(size: 48),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'miliscanner',
-                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        isFa
-                            ? 'نسخه ۱.۲.۰ • کانال پشتیبانی: @miliconfig'
-                            : 'v1.2.0 • support channel: @miliconfig',
-                        style: const TextStyle(fontSize: 11, color: Colors.white60),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
         const SizedBox(height: 16),
         OutlinedButton.icon(
-          style: OutlinedButton.styleFrom(foregroundColor: Colors.redAccent),
+          style: OutlinedButton.styleFrom(foregroundColor: FlagshipColors.rose),
           onPressed: () async {
             await c.resetConfig();
             setState(() {
@@ -495,7 +568,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           style: const TextStyle(
             fontWeight: FontWeight.w800,
             fontSize: 13,
-            color: Color(0xFF00E676),
+            color: FlagshipColors.neon,
           ),
         ),
       );
@@ -519,7 +592,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             Text(
               valueText,
               style: const TextStyle(
-                color: Color(0xFF00E676),
+                color: FlagshipColors.neon,
                 fontWeight: FontWeight.w700,
                 fontSize: 12,
               ),
@@ -531,7 +604,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           min: min,
           max: max,
           divisions: divisions,
-          activeColor: const Color(0xFF00E676),
+          activeColor: FlagshipColors.neon,
           onChanged: onChanged,
         ),
       ],

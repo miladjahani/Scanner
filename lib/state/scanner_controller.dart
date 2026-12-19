@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import '../data/proxy_database.dart';
 import '../models/scan_models.dart';
+import '../services/app_updater_service.dart';
 import '../services/go_engine_bridge.dart';
 import '../services/remote_sync_service.dart';
 import '../services/storage_service.dart';
@@ -11,6 +12,7 @@ class ScannerController extends ChangeNotifier {
   final StorageService _storage = StorageService();
   final GoEngineBridge _bridge = GoEngineBridge();
   final RemoteSyncService _remoteSync = RemoteSyncService();
+  final AppUpdaterService _updater = AppUpdaterService();
 
   ScanConfig config = const ScanConfig();
   EngineInfo engineInfo = const EngineInfo(goAvailable: false, version: 'Loading...');
@@ -19,12 +21,22 @@ class ScannerController extends ChangeNotifier {
   Set<String> selectedCountries = {'DE', 'NL', 'FI', 'FR', 'TR', 'AE'};
   String customTargetsText = '';
   final Map<String, List<ProxyTarget>> syncedCountryTargets = {};
+  final Map<String, List<ProxyTarget>> syncedSpecializedTargets = {};
+  final Set<String> enabledSourceIds = {'nautica_global', 'ircf_clean_v4'};
 
   bool isScanning = false;
   bool isSyncing = false;
   bool isDemo = false;
   String? lastError;
   String activeEngineLabel = '';
+
+  // In-app update state
+  AppUpdateInfo? updateInfo;
+  bool isCheckingUpdate = false;
+  String? updateError;
+
+  // Live latency telemetry for the spline chart (last 36 passing probes)
+  final List<double> liveLatencySamples = [];
 
   ScanProgress progress = const ScanProgress();
   final Map<String, ScanResult> _resultsMap = {};
@@ -37,6 +49,7 @@ class ScannerController extends ChangeNotifier {
   String filterQuery = '';
 
   bool get isFa => locale == 'fa';
+  bool get hasAvailableUpdate => updateInfo?.hasUpdate == true;
 
   Future<void> init() async {
     config = await _storage.loadConfig();
@@ -47,8 +60,30 @@ class ScannerController extends ChangeNotifier {
     engineInfo = await _bridge.getEngineInfo();
     activeEngineLabel = engineInfo.goAvailable && config.preferGoEngine
         ? engineInfo.version
-        : 'DartFallback/1.0';
+        : 'DartFallback/2.0';
     notifyListeners();
+    // Silently check GitHub Releases for newer app versions on startup
+    checkForUpdates(silent: true);
+  }
+
+  Future<AppUpdateInfo?> checkForUpdates({bool silent = false}) async {
+    if (isCheckingUpdate) return updateInfo;
+    isCheckingUpdate = true;
+    if (!silent) updateError = null;
+    notifyListeners();
+    try {
+      updateInfo = await _updater.checkLatestRelease();
+      updateError = null;
+      return updateInfo;
+    } catch (e) {
+      if (!silent) {
+        updateError = e.toString();
+      }
+      return null;
+    } finally {
+      isCheckingUpdate = false;
+      notifyListeners();
+    }
   }
 
   Future<void> toggleLocale() async {
@@ -61,7 +96,7 @@ class ScannerController extends ChangeNotifier {
     config = next;
     activeEngineLabel = engineInfo.goAvailable && config.preferGoEngine
         ? engineInfo.version
-        : 'DartFallback/1.0';
+        : 'DartFallback/2.0';
     await _storage.saveConfig(config);
     notifyListeners();
   }
@@ -78,6 +113,15 @@ class ScannerController extends ChangeNotifier {
       selectedCountries.add(c);
     }
     await _storage.saveSelectedCountries(selectedCountries);
+    notifyListeners();
+  }
+
+  void toggleSpecializedSource(String id) {
+    if (enabledSourceIds.contains(id)) {
+      enabledSourceIds.remove(id);
+    } else {
+      enabledSourceIds.add(id);
+    }
     notifyListeners();
   }
 
@@ -122,6 +166,13 @@ class ScannerController extends ChangeNotifier {
       addAll(ProxyDatabase.builtInByCountry[code] ?? const []);
     }
 
+    for (final id in enabledSourceIds) {
+      final feed = syncedSpecializedTargets[id];
+      if (feed != null && feed.isNotEmpty) {
+        addAll(feed);
+      }
+    }
+
     if (customTargetsText.trim().isNotEmpty) {
       addAll(GoEngineBridge.parseRawTargets(
         customTargetsText,
@@ -158,6 +209,57 @@ class ScannerController extends ChangeNotifier {
     return totalFetched;
   }
 
+  Future<int> syncEnabledSpecializedSources() async {
+    isSyncing = true;
+    lastError = null;
+    notifyListeners();
+    var totalFetched = 0;
+    try {
+      for (final source in RemoteSyncService.specializedSources) {
+        if (!enabledSourceIds.contains(source.id)) continue;
+        try {
+          final list = await _remoteSync.fetchSpecializedSource(
+            source,
+            defaultPorts: config.defaultPorts,
+          );
+          if (list.isNotEmpty) {
+            syncedSpecializedTargets[source.id] = list;
+            totalFetched += list.length;
+          }
+        } catch (_) {}
+      }
+    } catch (e) {
+      lastError = e.toString();
+    } finally {
+      isSyncing = false;
+      notifyListeners();
+    }
+    return totalFetched;
+  }
+
+  Future<int> syncSingleSource(SpecializedSource source) async {
+    isSyncing = true;
+    lastError = null;
+    notifyListeners();
+    try {
+      final list = await _remoteSync.fetchSpecializedSource(
+        source,
+        defaultPorts: config.defaultPorts,
+      );
+      if (list.isNotEmpty) {
+        syncedSpecializedTargets[source.id] = list;
+        enabledSourceIds.add(source.id);
+      }
+      return list.length;
+    } catch (e) {
+      lastError = e.toString();
+      return 0;
+    } finally {
+      isSyncing = false;
+      notifyListeners();
+    }
+  }
+
   Future<int> syncFromCustomUrl(String url) async {
     isSyncing = true;
     lastError = null;
@@ -179,16 +281,64 @@ class ScannerController extends ChangeNotifier {
     }
   }
 
+  Future<String> fetchOfficialCloudflareCidrs({bool ipv6 = false}) {
+    return _remoteSync.fetchOfficialCloudflareCidrs(ipv6: ipv6);
+  }
+
+  /// Imports results from the Manual Clean IP Scanner into main Results & History.
+  Future<void> importManualResults(List<ScanResult> results) async {
+    if (results.isEmpty) return;
+    isDemo = false;
+    _resultsMap.clear();
+    liveLatencySamples.clear();
+    var passed = 0;
+    var bestPing = 999999;
+    var bestIp = '';
+    for (final r in results) {
+      _resultsMap[r.endpoint] = r;
+      if (r.passed) {
+        passed++;
+        if (r.avgLatencyMs > 0) {
+          _pushLatencySample(r.avgLatencyMs.toDouble());
+          if (r.avgLatencyMs < bestPing) {
+            bestPing = r.avgLatencyMs;
+            bestIp = r.endpoint;
+          }
+        }
+      }
+    }
+    progress = ScanProgress(
+      total: results.length,
+      completed: results.length,
+      passed: passed,
+      failed: results.length - passed,
+      bestPingMs: bestPing == 999999 ? 0 : bestPing,
+      bestIp: bestIp,
+      phase: 'clean-scan',
+    );
+    await _recordHistory(engineOverride: 'ManualCleanScanner/2.0');
+    notifyListeners();
+  }
+
+  void _pushLatencySample(double ms) {
+    liveLatencySamples.add(ms);
+    if (liveLatencySamples.length > 36) {
+      liveLatencySamples.removeAt(0);
+    }
+  }
+
   /// Fills the UI with 18 bilingual demo results so the bento layout can be
   /// explored (and shown off) without running a real scan.
   Future<void> loadDemoResults() async {
     if (isScanning) return;
     _resultsMap.clear();
+    liveLatencySamples.clear();
     isDemo = true;
     lastError = null;
     final samples = _demoSamples();
     for (final r in samples) {
       _resultsMap[r.endpoint] = r;
+      _pushLatencySample(r.avgLatencyMs.toDouble());
     }
     final passed = samples.where((r) => r.passed).length;
     progress = ScanProgress(
@@ -209,6 +359,7 @@ class ScannerController extends ChangeNotifier {
 
   void clearResults() {
     _resultsMap.clear();
+    liveLatencySamples.clear();
     isDemo = false;
     progress = const ScanProgress();
     notifyListeners();
@@ -276,6 +427,7 @@ class ScannerController extends ChangeNotifier {
     }
 
     _resultsMap.clear();
+    liveLatencySamples.clear();
     lastError = null;
     isScanning = true;
     progress = ScanProgress(total: targets.length, phase: 'scanning');
@@ -291,6 +443,9 @@ class ScannerController extends ChangeNotifier {
         },
         onResult: (r) {
           _resultsMap[r.endpoint] = r;
+          if (r.passed && r.avgLatencyMs > 0) {
+            _pushLatencySample(r.avgLatencyMs.toDouble());
+          }
           notifyListeners();
         },
         onComplete: (finalList) async {
@@ -355,14 +510,14 @@ class ScannerController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _recordHistory() async {
+  Future<void> _recordHistory({String? engineOverride}) async {
     final all = allResults;
     final passed = all.where((r) => r.passed).toList();
     if (all.isEmpty) return;
     final session = ScanSession(
       id: DateTime.now().millisecondsSinceEpoch.toString(),
       createdAt: DateTime.now(),
-      engineName: activeEngineLabel,
+      engineName: engineOverride ?? activeEngineLabel,
       countries: selectedCountries.toList()..sort(),
       totalScanned: all.length,
       passedCount: passed.length,
@@ -376,8 +531,12 @@ class ScannerController extends ChangeNotifier {
 
   void loadSessionIntoResults(ScanSession session) {
     _resultsMap.clear();
+    liveLatencySamples.clear();
     for (final r in session.topResults) {
       _resultsMap[r.endpoint] = r;
+      if (r.passed && r.avgLatencyMs > 0) {
+        _pushLatencySample(r.avgLatencyMs.toDouble());
+      }
     }
     progress = ScanProgress(
       total: session.totalScanned,

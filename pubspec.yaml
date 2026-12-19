@@ -1,7 +1,7 @@
 name: edgepulse_scanner
-description: High-performance Go + Flutter Android Cloudflare ProxyIP & Placement Scanner.
+description: High-performance Go + Flutter Android Cloudflare ProxyIP & Clean IP Scanner.
 publish_to: 'none'
-version: 1.2.0+3
+version: 2.0.0+4
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

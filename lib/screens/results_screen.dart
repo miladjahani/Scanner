@@ -1,13 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import '../data/proxy_database.dart';
 import '../models/scan_models.dart';
 import '../services/export_service.dart';
 import '../state/scanner_controller.dart';
-
-const Color _kNeon = Color(0xFF00E676);
-const Color _kSurface = Color(0xFF0E141C);
-const Color _kSurfaceAlt = Color(0xFF121B25);
+import '../widgets/flagship_widgets.dart';
 
 class ResultsScreen extends StatelessWidget {
   final ScannerController controller;
@@ -118,7 +114,7 @@ class ResultsScreen extends StatelessWidget {
             child: Row(
               children: [
                 const Icon(Icons.auto_awesome_rounded,
-                    size: 14, color: Color(0xFF4ED8FF)),
+                    size: 14, color: FlagshipColors.cyan),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
@@ -150,21 +146,29 @@ class ResultsScreen extends StatelessWidget {
                   itemCount: results.length,
                   itemBuilder: (context, idx) {
                     final r = results[idx];
-                    final meta = ProxyDatabase.metaFor(r.country);
                     return Container(
                       margin: const EdgeInsets.only(bottom: 8),
                       decoration: BoxDecoration(
-                        color: _kSurfaceAlt,
+                        color: FlagshipColors.surfaceMid,
                         borderRadius: BorderRadius.circular(20),
                         border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.06),
+                          color: r.passed
+                              ? FlagshipColors.borderSubtle(0.07)
+                              : FlagshipColors.rose.withValues(alpha: 0.22),
                         ),
                       ),
                       child: ListTile(
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(20),
                         ),
-                        leading: Text(meta.flag, style: const TextStyle(fontSize: 22)),
+                        leading: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            CountryFlagBadge(countryCode: r.country),
+                            const SizedBox(width: 8),
+                            QualityGradeBadge(score: r.score, passed: r.passed),
+                          ],
+                        ),
                         title: Row(
                           children: [
                             Expanded(
@@ -179,14 +183,14 @@ class ResultsScreen extends StatelessWidget {
                               ),
                             ),
                             if (r.isIpv6)
-                              _badge('IPv6', const Color(0xFFB388FF)),
+                              _badge('IPv6', FlagshipColors.violet),
                             if (r.colo.isNotEmpty) ...[
                               const SizedBox(width: 4),
-                              _badge(r.colo, const Color(0xFF4ED8FF)),
+                              _badge(r.colo, FlagshipColors.cyan),
                             ],
                             if (r.tunnelOk) ...[
                               const SizedBox(width: 4),
-                              _badge('TUNNEL', _kNeon),
+                              _badge('TUNNEL', FlagshipColors.neon),
                             ],
                           ],
                         ),
@@ -196,7 +200,7 @@ class ResultsScreen extends StatelessWidget {
                               : '${r.provider} • ${r.failReason}',
                           style: TextStyle(
                             fontSize: 11,
-                            color: r.passed ? Colors.white60 : Colors.redAccent,
+                            color: r.passed ? Colors.white60 : FlagshipColors.rose,
                           ),
                         ),
                         trailing: Column(
@@ -206,16 +210,17 @@ class ResultsScreen extends StatelessWidget {
                             Text(
                               r.passed ? '${r.avgLatencyMs} ms' : 'FAIL',
                               style: TextStyle(
-                                fontWeight: FontWeight.w800,
-                                color: r.passed ? _kNeon : Colors.redAccent,
+                                fontWeight: FontWeight.w900,
+                                color: r.passed ? FlagshipColors.neon : FlagshipColors.rose,
+                                fontFeatures: const [FontFeature.tabularFigures()],
                               ),
                             ),
                             if (r.passed)
                               Text(
-                                '★ ${r.score}',
+                                '${r.score.toStringAsFixed(1)} pts',
                                 style: const TextStyle(
-                                  fontSize: 11,
-                                  color: Colors.amberAccent,
+                                  fontSize: 10.5,
+                                  color: FlagshipColors.amber,
                                 ),
                               ),
                           ],
@@ -241,7 +246,7 @@ class ResultsScreen extends StatelessWidget {
           style: TextStyle(
             color: color,
             fontSize: 10,
-            fontWeight: FontWeight.w700,
+            fontWeight: FontWeight.w800,
           ),
         ),
       );
@@ -250,28 +255,44 @@ class ResultsScreen extends StatelessWidget {
     final isFa = controller.isFa;
     showModalBottomSheet(
       context: context,
-      backgroundColor: _kSurface,
+      backgroundColor: FlagshipColors.surfaceLow,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+      ),
       builder: (_) => Padding(
         padding: const EdgeInsets.all(20),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              r.endpoint,
-              style: const TextStyle(
-                fontFamily: 'monospace',
-                fontSize: 18,
-                fontWeight: FontWeight.w800,
-                color: _kNeon,
-              ),
+            Row(
+              children: [
+                CountryFlagBadge(countryCode: r.country, width: 38, height: 26),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        r.endpoint,
+                        style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 17,
+                          fontWeight: FontWeight.w900,
+                          color: FlagshipColors.neon,
+                        ),
+                      ),
+                      Text(
+                        '${r.isIpv6 ? "IPv6" : "IPv4"} • ${r.provider}',
+                        style: const TextStyle(fontSize: 11, color: Colors.white54),
+                      ),
+                    ],
+                  ),
+                ),
+                QualityGradeBadge(score: r.score, passed: r.passed),
+              ],
             ),
-            const SizedBox(height: 4),
-            Text(
-              r.isIpv6 ? 'IPv6' : 'IPv4',
-              style: const TextStyle(fontSize: 11, color: Colors.white54),
-            ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 14),
             _kv('Country / Provider', '${r.country} • ${r.provider}'),
             _kv('Latency (Min / Avg / Max)',
                 '${r.minLatencyMs} / ${r.avgLatencyMs} / ${r.maxLatencyMs} ms'),
@@ -341,7 +362,7 @@ class ResultsScreen extends StatelessWidget {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: _kSurface,
+      backgroundColor: FlagshipColors.surfaceLow,
       builder: (_) => ExportSheet(
         results: results,
         controller: controller,
@@ -409,9 +430,7 @@ class _ExportSheetState extends State<ExportSheet> {
               ),
               const SizedBox(height: 12),
               Text(
-                isFa
-                    ? 'تعداد آی‌پی خروجی'
-                    : 'Number of output IPs',
+                isFa ? 'تعداد آی‌پی خروجی' : 'Number of output IPs',
                 style: const TextStyle(fontSize: 12, color: Colors.white60),
               ),
               const SizedBox(height: 6),
@@ -420,9 +439,7 @@ class _ExportSheetState extends State<ExportSheet> {
                 runSpacing: 8,
                 children: _counts.map((n) {
                   return ChoiceChip(
-                    label: Text(n == 0
-                        ? (isFa ? 'همه' : 'All')
-                        : '$n'),
+                    label: Text(n == 0 ? (isFa ? 'همه' : 'All') : '$n'),
                     selected: _options.limit == n,
                     onSelected: (_) => setState(
                       () => _options = _options.copyWith(limit: n),
@@ -481,7 +498,7 @@ class _ExportSheetState extends State<ExportSheet> {
                     isFa
                         ? 'حداکثر ${_options.limit} آی‌پی برتر نوشته می‌شود.'
                         : 'Writes the best ${_options.limit} IPs only.',
-                    style: const TextStyle(fontSize: 11, color: _kNeon),
+                    style: const TextStyle(fontSize: 11, color: FlagshipColors.neon),
                   ),
                 ),
               SwitchListTile(
@@ -528,9 +545,9 @@ class _ExportSheetState extends State<ExportSheet> {
                 width: double.infinity,
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF070B10),
+                  color: FlagshipColors.bgVoid,
                   borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+                  border: Border.all(color: FlagshipColors.borderSubtle(0.08)),
                 ),
                 child: Text(
                   preview.isEmpty ? (isFa ? 'داده‌ای نیست' : 'nothing to export') : preview,

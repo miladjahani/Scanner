@@ -1,23 +1,23 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
-import '../data/proxy_database.dart';
 import '../models/scan_models.dart';
+import '../services/app_updater_service.dart';
 import '../state/scanner_controller.dart';
-import '../widgets/mili_logo.dart';
-
-const Color _kNeon = Color(0xFF00E676);
-const Color _kSurface = Color(0xFF0E141C);
-const Color _kSurfaceAlt = Color(0xFF121B25);
+import '../widgets/flagship_widgets.dart';
 
 class DashboardScreen extends StatelessWidget {
   final ScannerController controller;
   final VoidCallback onOpenResults;
+  final VoidCallback onOpenManualScan;
+  final VoidCallback onOpenSources;
 
   const DashboardScreen({
     super.key,
     required this.controller,
     required this.onOpenResults,
+    required this.onOpenManualScan,
+    required this.onOpenSources,
   });
 
   @override
@@ -29,11 +29,15 @@ class DashboardScreen extends StatelessWidget {
         controller.allResults.where((r) => r.passed).take(5).toList();
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 26),
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 28),
       children: [
+        if (controller.hasAvailableUpdate && controller.updateInfo != null) ...[
+          _updateBanner(context, controller.updateInfo!, isFa),
+          const SizedBox(height: 12),
+        ],
         _heroBento(context, isFa, activeTargets.length),
         const SizedBox(height: 12),
-        _progressBento(isFa, p),
+        _telemetryBento(isFa, p),
         const SizedBox(height: 12),
         Row(
           children: [
@@ -41,9 +45,9 @@ class DashboardScreen extends StatelessWidget {
               child: _kpiTile(
                 isFa ? 'سالم' : 'Passed',
                 '${p.passed}',
-                _kNeon,
+                FlagshipColors.neon,
                 Icons.verified_rounded,
-                isFa ? 'در آخرین اسکن' : 'last run',
+                isFa ? 'تاییدشده' : 'verified',
               ),
             ),
             const SizedBox(width: 10),
@@ -51,7 +55,7 @@ class DashboardScreen extends StatelessWidget {
               child: _kpiTile(
                 isFa ? 'ناموفق' : 'Failed',
                 '${p.failed}',
-                const Color(0xFFFF5C7A),
+                FlagshipColors.rose,
                 Icons.cancel_rounded,
                 isFa ? 'رد شده' : 'filtered out',
               ),
@@ -63,9 +67,9 @@ class DashboardScreen extends StatelessWidget {
           children: [
             Expanded(
               child: _kpiTile(
-                isFa ? 'بهترین پینگ' : 'Best ping',
+                isFa ? 'بهترین پینگ' : 'Best Ping',
                 p.bestPingMs > 0 ? '${p.bestPingMs} ms' : '—',
-                const Color(0xFF4ED8FF),
+                FlagshipColors.cyan,
                 Icons.speed_rounded,
                 isFa ? 'کمترین تاخیر' : 'lowest RTT',
               ),
@@ -73,13 +77,80 @@ class DashboardScreen extends StatelessWidget {
             const SizedBox(width: 10),
             Expanded(
               child: _kpiTile(
-                isFa ? 'سرعت دانلود' : 'Speed',
+                isFa ? 'سرعت دانلود' : 'Download',
                 p.avgSpeedMbps > 0
-                    ? '${p.avgSpeedMbps.toStringAsFixed(0)} Mbps'
+                    ? '${p.avgSpeedMbps.toStringAsFixed(1)} Mbps'
                     : '—',
-                const Color(0xFFFFD24A),
+                FlagshipColors.amber,
                 Icons.bolt_rounded,
                 isFa ? 'میانگین' : 'average',
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        // Quick Action Bento Row: Manual Clean IP + Specialized Sources
+        Row(
+          children: [
+            Expanded(
+              child: SpringBentoCard(
+                onTap: onOpenManualScan,
+                padding: const EdgeInsets.all(14),
+                gradient: const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xFF0E2936), Color(0xFF0D141C)],
+                ),
+                borderColor: FlagshipColors.cyan.withValues(alpha: 0.28),
+                borderRadius: 22,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(Icons.biotech_rounded, color: FlagshipColors.cyan, size: 22),
+                    const SizedBox(height: 10),
+                    Text(
+                      isFa ? 'اسکن دستی آی‌پی تمیز' : 'Manual Clean IP',
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      isFa ? 'تست واقعی IP و CIDR دلخواه' : 'Probe custom IP & CIDR',
+                      style: const TextStyle(fontSize: 10.5, color: Colors.white54),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: SpringBentoCard(
+                onTap: onOpenSources,
+                padding: const EdgeInsets.all(14),
+                gradient: const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xFF14281E), Color(0xFF0D141B)],
+                ),
+                borderColor: FlagshipColors.neon.withValues(alpha: 0.25),
+                borderRadius: 22,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(Icons.hub_rounded, color: FlagshipColors.neon, size: 22),
+                    const SizedBox(height: 10),
+                    Text(
+                      isFa ? 'منابع تخصصی' : 'Pro Sources',
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      isFa
+                          ? '${controller.enabledSourceIds.length} منبع فعال + ۲۰ کشور'
+                          : '${controller.enabledSourceIds.length} feeds + 20 countries',
+                      style: const TextStyle(fontSize: 10.5, color: Colors.white54),
+                    ),
+                  ],
+                ),
               ),
             ),
           ],
@@ -103,8 +174,8 @@ class DashboardScreen extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Text(
-              isFa ? '۵ پروکسی آی‌پی برتر' : 'Top 5 ProxyIPs',
-              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+              isFa ? '۵ آی‌پی برتر آخرین اسکن' : 'Top 5 Ranked IPs',
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900),
             ),
             TextButton(
               onPressed: onOpenResults,
@@ -120,42 +191,82 @@ class DashboardScreen extends StatelessWidget {
     );
   }
 
-  Widget _bentoShell({required Widget child, Gradient? gradient}) {
-    return Container(
-      decoration: BoxDecoration(
-        color: gradient == null ? _kSurface : null,
-        gradient: gradient,
-        borderRadius: BorderRadius.circular(26),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
+  Widget _updateBanner(BuildContext context, AppUpdateInfo info, bool isFa) {
+    return SpringBentoCard(
+      onTap: () => AppUpdaterService.showUpdateSheet(context, info, isFa),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      gradient: const LinearGradient(
+        colors: [Color(0xFF0E2D1E), Color(0xFF0D1D24)],
       ),
-      padding: const EdgeInsets.all(16),
-      child: child,
+      borderColor: FlagshipColors.neon.withValues(alpha: 0.45),
+      borderRadius: 20,
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: FlagshipColors.neon.withValues(alpha: 0.16),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: const Icon(
+              Icons.system_update_rounded,
+              color: FlagshipColors.neon,
+              size: 20,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  isFa
+                      ? 'نسخه جدید v${info.latestVersion} منتشر شد!'
+                      : 'New version v${info.latestVersion} available!',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w900,
+                    fontSize: 12.5,
+                    color: FlagshipColors.neon,
+                  ),
+                ),
+                Text(
+                  isFa ? 'برای مشاهده تغییرات و دانلود مستقیم کلیک کنید' : 'Tap for changelog & direct APK download',
+                  style: const TextStyle(fontSize: 10.5, color: Colors.white60),
+                ),
+              ],
+            ),
+          ),
+          const Icon(Icons.chevron_right_rounded, color: FlagshipColors.neon),
+        ],
+      ),
     );
   }
 
   Widget _heroBento(BuildContext context, bool isFa, int targetCount) {
     final isScanning = controller.isScanning;
-    return _bentoShell(
+    return SpringBentoCard(
       gradient: const LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
-        colors: [Color(0xFF10251B), Color(0xFF0C1118)],
+        colors: [Color(0xFF0F261C), Color(0xFF0B1117)],
       ),
+      borderColor: FlagshipColors.neon.withValues(alpha: isScanning ? 0.35 : 0.14),
+      borderRadius: 26,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const MiliLogo(size: 56),
+              AnimatedRadarOrb(active: isScanning, size: 64),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      'miliscanner',
-                      style: const TextStyle(
-                        fontSize: 21,
+                    const Text(
+                      'miliscanner Pro',
+                      style: TextStyle(
+                        fontSize: 20,
                         fontWeight: FontWeight.w900,
                         letterSpacing: 0.2,
                       ),
@@ -163,8 +274,8 @@ class DashboardScreen extends StatelessWidget {
                     const SizedBox(height: 2),
                     Text(
                       isFa
-                          ? 'اسکنر هوشمند پروکسی آی‌پی کلودفلر'
-                          : 'Smart Cloudflare ProxyIP scanner',
+                          ? 'اسکنر پیشرفته پروکسی آی‌پی و آی‌پی تمیز کلودفلر'
+                          : 'Flagship Cloudflare ProxyIP & Clean IP Scanner',
                       style: const TextStyle(fontSize: 11.5, color: Colors.white60),
                     ),
                   ],
@@ -185,18 +296,18 @@ class DashboardScreen extends StatelessWidget {
                     ? 'Go + Dart'
                     : controller.activeEngineLabel,
                 color: controller.engineInfo.goAvailable
-                    ? _kNeon
-                    : const Color(0xFFFFD24A),
+                    ? FlagshipColors.neon
+                    : FlagshipColors.amber,
               ),
               _pill(
                 icon: Icons.travel_explore_rounded,
-                label: '$targetCount ${isFa ? 'هدف' : 'targets'}',
-                color: const Color(0xFF4ED8FF),
+                label: '$targetCount ${isFa ? 'هدف فعال' : 'targets'}',
+                color: FlagshipColors.cyan,
               ),
               _pill(
-                icon: Icons.support_agent_rounded,
-                label: '@miliconfig',
-                color: const Color(0xFFB388FF),
+                icon: Icons.public_rounded,
+                label: '${controller.selectedCountries.length} ${isFa ? 'کشور' : 'countries'}',
+                color: FlagshipColors.violet,
               ),
             ],
           ),
@@ -206,18 +317,20 @@ class DashboardScreen extends StatelessWidget {
               Expanded(
                 child: FilledButton.icon(
                   style: FilledButton.styleFrom(
-                    backgroundColor: _kNeon,
+                    backgroundColor: FlagshipColors.neon,
                     foregroundColor: Colors.black,
-                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    padding: const EdgeInsets.symmetric(vertical: 15),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(18),
                     ),
                   ),
                   onPressed: isScanning ? null : controller.startScan,
-                  icon: const Icon(Icons.play_arrow_rounded),
+                  icon: Icon(isScanning ? Icons.radar_rounded : Icons.play_arrow_rounded),
                   label: Text(
-                    isFa ? 'شروع اسکن' : 'Start scan',
-                    style: const TextStyle(fontWeight: FontWeight.w800),
+                    isScanning
+                        ? (isFa ? 'در حال اسکن...' : 'Scanning...')
+                        : (isFa ? 'شروع اسکن هوشمند' : 'Start Smart Scan'),
+                    style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14),
                   ),
                 ),
               ),
@@ -233,7 +346,7 @@ class DashboardScreen extends StatelessWidget {
                 ),
                 const SizedBox(width: 6),
                 IconButton.filled(
-                  style: IconButton.styleFrom(backgroundColor: const Color(0xFFFF5C7A)),
+                  style: IconButton.styleFrom(backgroundColor: FlagshipColors.rose),
                   onPressed: controller.stopScan,
                   icon: const Icon(Icons.stop_rounded, color: Colors.white),
                 ),
@@ -244,7 +357,7 @@ class DashboardScreen extends StatelessWidget {
             const SizedBox(height: 10),
             Text(
               controller.lastError!,
-              style: const TextStyle(color: Color(0xFFFF8A9C), fontSize: 12),
+              style: const TextStyle(color: FlagshipColors.rose, fontSize: 12),
             ),
           ],
         ],
@@ -252,77 +365,94 @@ class DashboardScreen extends StatelessWidget {
     );
   }
 
-  Widget _progressBento(bool isFa, ScanProgress p) {
-    final percent = (p.fraction * 100).toStringAsFixed(0);
-    return _bentoShell(
+  Widget _telemetryBento(bool isFa, ScanProgress p) {
+    return SpringBentoCard(
       gradient: const LinearGradient(
-        colors: [Color(0xFF111A24), Color(0xFF0B1017)],
+        colors: [Color(0xFF101922), Color(0xFF0A1016)],
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
       ),
+      borderRadius: 24,
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              Text(
-                '$percent%',
-                style: const TextStyle(
-                  fontSize: 34,
-                  fontWeight: FontWeight.w900,
-                  color: _kNeon,
-                  height: 1,
-                ),
+              ScanProgressRadialGauge(
+                fraction: p.fraction,
+                phaseLabel: p.phase.toUpperCase(),
+                subLabel: '${(p.elapsedMs / 1000).toStringAsFixed(1)}s',
+                active: controller.isScanning,
+                accent: FlagshipColors.neon,
+                size: 112,
               ),
-              const SizedBox(width: 8),
-              Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: Text(
-                  p.phase.toUpperCase(),
-                  style: const TextStyle(
-                    fontSize: 11,
-                    letterSpacing: 1.2,
-                    color: Colors.white54,
-                    fontWeight: FontWeight.w700,
-                  ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      isFa ? 'تله‌متری زنده موتور اسکن' : 'Live Engine Telemetry',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    _miniMetric(
+                      isFa ? 'پیشرفت' : 'Progress',
+                      '${p.completed} / ${p.total}',
+                      Colors.white,
+                    ),
+                    const SizedBox(height: 5),
+                    _miniMetric(
+                      isFa ? 'بهترین IP' : 'Top IP',
+                      p.bestIp.isEmpty ? '—' : p.bestIp,
+                      FlagshipColors.neon,
+                    ),
+                    const SizedBox(height: 5),
+                    _miniMetric(
+                      isFa ? 'حالت' : 'Mode',
+                      controller.isDemo
+                          ? (isFa ? 'دمو' : 'Demo')
+                          : (isFa ? 'موتور همزمان' : 'Concurrent'),
+                      FlagshipColors.cyan,
+                    ),
+                  ],
                 ),
-              ),
-              const Spacer(),
-              Text(
-                '${p.completed} / ${p.total}',
-                style: const TextStyle(fontSize: 12, color: Colors.white70),
               ),
             ],
           ),
-          const SizedBox(height: 12),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(20),
-            child: LinearProgressIndicator(
-              value: p.total > 0 ? p.fraction : 0,
-              minHeight: 10,
-              backgroundColor: Colors.white12,
-              valueColor: const AlwaysStoppedAnimation<Color>(_kNeon),
-            ),
-          ),
-          const SizedBox(height: 10),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                '${(p.elapsedMs / 1000).toStringAsFixed(1)}s',
-                style: const TextStyle(fontSize: 12, color: Colors.white54),
-              ),
-              Text(
-                controller.isDemo
-                    ? (isFa ? 'دمو — داده آزمایشی' : 'demo data')
-                    : (isFa ? 'موتور همزمان' : 'concurrent engine'),
-                style: const TextStyle(fontSize: 12, color: Colors.white54),
-              ),
-            ],
+          const SizedBox(height: 14),
+          LiveLatencySplineChart(
+            samples: controller.liveLatencySamples,
+            color: FlagshipColors.neon,
+            title: isFa ? 'نمودار لحظه‌ای تاخیر (RTT)' : 'Live Latency Curve (RTT)',
+            height: 78,
           ),
         ],
       ),
+    );
+  }
+
+  Widget _miniMetric(String label, String value, Color color) {
+    return Row(
+      children: [
+        Text(label, style: const TextStyle(fontSize: 11, color: Colors.white54)),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            value,
+            textAlign: TextAlign.end,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w800,
+              color: color,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -333,13 +463,11 @@ class DashboardScreen extends StatelessWidget {
     IconData icon,
     String hint,
   ) {
-    return Container(
+    return SpringBentoCard(
       padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: _kSurfaceAlt,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: accent.withValues(alpha: 0.22)),
-      ),
+      backgroundColor: FlagshipColors.surfaceMid,
+      borderColor: accent.withValues(alpha: 0.22),
+      borderRadius: 22,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -363,6 +491,7 @@ class DashboardScreen extends StatelessWidget {
               fontSize: 20,
               fontWeight: FontWeight.w900,
               color: accent,
+              fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
           const SizedBox(height: 2),
@@ -376,8 +505,7 @@ class DashboardScreen extends StatelessWidget {
   }
 
   Widget _demoTile(BuildContext context, bool isFa) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(22),
+    return SpringBentoCard(
       onTap: () async {
         if (controller.isDemo) {
           controller.clearResults();
@@ -396,79 +524,66 @@ class DashboardScreen extends StatelessWidget {
           ),
         );
       },
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            colors: [Color(0xFF1B2C3D), Color(0xFF101821)],
+      padding: const EdgeInsets.all(14),
+      gradient: const LinearGradient(
+        colors: [Color(0xFF172736), Color(0xFF0E151E)],
+      ),
+      borderRadius: 22,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.auto_awesome_rounded, color: FlagshipColors.cyan, size: 20),
+          const SizedBox(height: 8),
+          Text(
+            controller.isDemo
+                ? (isFa ? 'پاک کردن دمو' : 'Clear demo')
+                : (isFa ? 'پیش‌نمایش دمو' : 'Load Demo'),
+            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
           ),
-          borderRadius: BorderRadius.circular(22),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Icon(Icons.auto_awesome_rounded, color: Color(0xFF4ED8FF)),
-            const SizedBox(height: 10),
-            Text(
-              controller.isDemo
-                  ? (isFa ? 'پاک کردن دمو' : 'Clear demo')
-                  : (isFa ? 'نمایش دمو ۱۸ نتیجه' : 'Preview 18 results'),
-              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              isFa ? 'چیدمان را بدون اسکن ببینید' : 'Browse the layout instantly',
-              style: const TextStyle(fontSize: 10.5, color: Colors.white54),
-            ),
-          ],
-        ),
+          const SizedBox(height: 2),
+          Text(
+            isFa ? '۱۸ نتیجه نمونه' : '18 sample nodes',
+            style: const TextStyle(fontSize: 10.5, color: Colors.white54),
+          ),
+        ],
       ),
     );
   }
 
   Widget _supportTile(BuildContext context, bool isFa) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(22),
+    return SpringBentoCard(
       onTap: () => launchUrl(
         Uri.parse('https://t.me/miliconfig'),
         mode: LaunchMode.externalApplication,
       ),
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: const Color(0xFF1A1226),
-          borderRadius: BorderRadius.circular(22),
-          border: Border.all(color: const Color(0xFFB388FF).withValues(alpha: 0.35)),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Icon(Icons.forum_rounded, color: Color(0xFFB388FF)),
-            const SizedBox(height: 10),
-            Text(
-              isFa ? 'پشتیبانی' : 'Support',
-              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
-            ),
-            const SizedBox(height: 2),
-            const Text(
-              '@miliconfig',
-              style: TextStyle(fontSize: 10.5, color: Colors.white54),
-            ),
-          ],
-        ),
+      padding: const EdgeInsets.all(14),
+      backgroundColor: const Color(0xFF191226),
+      borderColor: FlagshipColors.violet.withValues(alpha: 0.35),
+      borderRadius: 22,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.forum_rounded, color: FlagshipColors.violet, size: 20),
+          const SizedBox(height: 8),
+          Text(
+            isFa ? 'پشتیبانی' : 'Support',
+            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
+          ),
+          const SizedBox(height: 2),
+          const Text(
+            '@miliconfig',
+            style: TextStyle(fontSize: 10.5, color: Colors.white54),
+          ),
+        ],
       ),
     );
   }
 
   Widget _emptyLeaderboard(bool isFa) {
-    return Container(
+    return SpringBentoCard(
       padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: _kSurface,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
-      ),
+      backgroundColor: FlagshipColors.surfaceLow,
+      borderRadius: 22,
       child: Row(
         children: [
           const Icon(Icons.radar_rounded, color: Colors.white24),
@@ -476,8 +591,8 @@ class DashboardScreen extends StatelessWidget {
           Expanded(
             child: Text(
               isFa
-                  ? 'دکمه «شروع اسکن» را بزنید یا یک دمو بارگذاری کنید.'
-                  : 'Tap Start scan, or load a demo to preview the layout.',
+                  ? 'دکمه «شروع اسکن هوشمند» را بزنید یا از تب «آی‌پی تمیز» اسکن دستی انجام دهید.'
+                  : 'Tap Start Smart Scan or switch to Clean IP tab for manual scanning.',
               style: const TextStyle(color: Colors.white54, fontSize: 12),
             ),
           ),
@@ -487,23 +602,30 @@ class DashboardScreen extends StatelessWidget {
   }
 
   Widget _leaderTile(BuildContext context, bool isFa, ScanResult r) {
-    final meta = ProxyDatabase.metaFor(r.country);
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       decoration: BoxDecoration(
-        color: _kSurfaceAlt,
+        color: FlagshipColors.surfaceMid,
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
+        border: Border.all(color: FlagshipColors.borderSubtle(0.07)),
       ),
       child: ListTile(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        leading: Text(meta.flag, style: const TextStyle(fontSize: 22)),
+        leading: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CountryFlagBadge(countryCode: r.country),
+            const SizedBox(width: 8),
+            QualityGradeBadge(score: r.score, passed: r.passed),
+          ],
+        ),
         title: Text(
           r.endpoint,
+          overflow: TextOverflow.ellipsis,
           style: const TextStyle(
             fontFamily: 'monospace',
             fontWeight: FontWeight.w700,
-            fontSize: 13,
+            fontSize: 12.5,
           ),
         ),
         subtitle: Text(
@@ -516,11 +638,15 @@ class DashboardScreen extends StatelessWidget {
           children: [
             Text(
               '${r.avgLatencyMs} ms',
-              style: const TextStyle(color: _kNeon, fontWeight: FontWeight.w800),
+              style: const TextStyle(
+                color: FlagshipColors.neon,
+                fontWeight: FontWeight.w900,
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
             ),
             Text(
-              '★ ${r.score.toStringAsFixed(1)}',
-              style: const TextStyle(fontSize: 11, color: Colors.white54),
+              '${r.score.toStringAsFixed(1)} pts',
+              style: const TextStyle(fontSize: 10.5, color: Colors.white54),
             ),
           ],
         ),
